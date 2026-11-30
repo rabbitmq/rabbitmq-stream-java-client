@@ -28,6 +28,7 @@ import static com.rabbitmq.stream.impl.CoordinatorUtils.watchdogShouldReDispatch
 import static com.rabbitmq.stream.impl.ThreadUtils.threadFactory;
 import static com.rabbitmq.stream.impl.Utils.AVAILABLE_PROCESSORS;
 import static com.rabbitmq.stream.impl.Utils.callAndMaybeRetry;
+import static com.rabbitmq.stream.impl.Utils.convertCodeToException;
 import static com.rabbitmq.stream.impl.Utils.formatConstant;
 import static com.rabbitmq.stream.impl.Utils.jsonField;
 import static com.rabbitmq.stream.impl.Utils.keyForNode;
@@ -1515,7 +1516,10 @@ final class ProducersCoordinator implements AutoCloseable {
                     + formatConstant(response.getResponseCode())
                     + ". Could not assign producer to client.";
             LOGGER.info(message);
-            throw new StreamException(message, response.getResponseCode());
+            // a stream not available (e.g. still starting after a broker restart) must be
+            // retried, not taken for a deleted stream
+            throw convertCodeToException(
+                response.getResponseCode(), producerTracker.stream(), () -> message);
           }
           return new Assignment(publisherId, this);
         } catch (RuntimeException e) {
