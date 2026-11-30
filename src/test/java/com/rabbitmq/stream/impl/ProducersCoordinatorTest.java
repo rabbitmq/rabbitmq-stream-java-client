@@ -1242,6 +1242,62 @@ public class ProducersCoordinatorTest {
   }
 
   @Test
+  void producerShouldBeRecoveredIfPublisherDeclarationAnswersStreamNotAvailableDuringRecovery() {
+    scheduledExecutorService = createScheduledExecutorService(2);
+    when(environment.scheduledExecutorService()).thenReturn(scheduledExecutorService);
+    when(environment.recoveryBackOffDelayPolicy()).thenReturn(BackOffDelayPolicy.fixed(ms(50)));
+    when(locator.metadata("stream")).thenReturn(metadata(leader(), replicas()));
+    when(clientFactory.client(any())).thenReturn(client);
+    when(producer.isOpen()).thenReturn(true);
+    // the broker is back, but the stream is not available yet when the recovery declares
+    when(client.declarePublisher(anyByte(), isNull(), anyString()))
+        .thenReturn(new Response(Constants.RESPONSE_CODE_OK))
+        .thenReturn(new Response(Constants.RESPONSE_CODE_STREAM_NOT_AVAILABLE))
+        .thenReturn(new Response(Constants.RESPONSE_CODE_OK));
+
+    coordinator.registerProducer(producer, null, "stream");
+    shutdownListener.handle(
+        new Client.ShutdownContext(Client.ShutdownContext.ShutdownReason.UNKNOWN));
+
+    verify(producer, timeout(10_000).times(1)).running();
+    verify(client, times(3)).declarePublisher(anyByte(), isNull(), anyString());
+    verify(producer, never()).closeAfterStreamDeletion(any(Short.class));
+  }
+
+  @Test
+  void producerShouldBeClosedIfPublisherDeclarationAnswersStreamDoesNotExistDuringRecovery() {
+    scheduledExecutorService = createScheduledExecutorService(2);
+    when(environment.scheduledExecutorService()).thenReturn(scheduledExecutorService);
+    when(environment.recoveryBackOffDelayPolicy()).thenReturn(BackOffDelayPolicy.fixed(ms(50)));
+    when(locator.metadata("stream")).thenReturn(metadata(leader(), replicas()));
+    when(clientFactory.client(any())).thenReturn(client);
+    when(producer.isOpen()).thenReturn(true);
+    when(client.declarePublisher(anyByte(), isNull(), anyString()))
+        .thenReturn(new Response(Constants.RESPONSE_CODE_OK))
+        .thenReturn(new Response(Constants.RESPONSE_CODE_STREAM_DOES_NOT_EXIST));
+
+    coordinator.registerProducer(producer, null, "stream");
+    shutdownListener.handle(
+        new Client.ShutdownContext(Client.ShutdownContext.ShutdownReason.UNKNOWN));
+
+    verify(producer, timeout(10_000).times(1))
+        .closeAfterStreamDeletion(Constants.RESPONSE_CODE_STREAM_DOES_NOT_EXIST);
+    verify(client, after(300).times(2)).declarePublisher(anyByte(), isNull(), anyString());
+    verify(producer, never()).running();
+  }
+
+  @Test
+  void registerShouldThrowStreamNotAvailableExceptionIfPublisherDeclarationAnswersIt() {
+    when(locator.metadata("stream")).thenReturn(metadata(leader(), replicas()));
+    when(clientFactory.client(any())).thenReturn(client);
+    when(client.declarePublisher(anyByte(), isNull(), anyString()))
+        .thenReturn(new Response(Constants.RESPONSE_CODE_STREAM_NOT_AVAILABLE));
+
+    assertThatThrownBy(() -> coordinator.registerProducer(producer, null, "stream"))
+        .isInstanceOf(StreamNotAvailableException.class);
+  }
+
+  @Test
   void shouldDisposeProducerAndNotTrackingConsumerIfMetadataUpdateTimesOut() throws Exception {
     scheduledExecutorService = createScheduledExecutorService(2);
     when(environment.scheduledExecutorService()).thenReturn(scheduledExecutorService);
