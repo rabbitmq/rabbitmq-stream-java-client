@@ -14,10 +14,13 @@
 // info@rabbitmq.com.
 package com.rabbitmq.stream.impl;
 
+import static com.rabbitmq.stream.Cli.addVhost;
+import static com.rabbitmq.stream.Cli.deleteVhost;
 import static com.rabbitmq.stream.impl.Assertions.assertThat;
 import static com.rabbitmq.stream.impl.Client.cp;
 import static com.rabbitmq.stream.impl.HttpTestUtils.generateKeyPair;
 import static com.rabbitmq.stream.impl.HttpTestUtils.oAuth2TokenHttpHandler;
+import static com.rabbitmq.stream.impl.TestUtils.BrokerVersion.RABBITMQ_3_13_0;
 import static com.rabbitmq.stream.impl.TestUtils.sync;
 import static java.lang.System.currentTimeMillis;
 import static java.time.Duration.ofMinutes;
@@ -28,15 +31,18 @@ import com.rabbitmq.client.credentials.TokenCredentialsManager;
 import com.rabbitmq.client.credentials.oauth2.GsonTokenParser;
 import com.rabbitmq.client.credentials.oauth2.HttpTokenRequester;
 import com.rabbitmq.stream.AuthenticationFailureException;
+import com.rabbitmq.stream.impl.TestUtils.BrokerVersionAtLeast;
 import com.rabbitmq.stream.impl.TestUtils.ClientFactory;
 import com.rabbitmq.stream.impl.TestUtils.DisabledIfOauth2AuthBackendNotEnabled;
 import com.rabbitmq.stream.impl.TestUtils.Sync;
+import com.rabbitmq.stream.sasl.DefaultUsernamePasswordCredentialsProvider;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import java.security.KeyStore;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -46,6 +52,7 @@ import javax.net.ssl.TrustManagerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInfo;
 
 @StreamTestInfrastructure
 @DisabledIfOauth2AuthBackendNotEnabled
@@ -138,6 +145,37 @@ public class OAuth2ClientTest {
     try (Client ignored = cf.get(cp().credentialsManager(tokenCredentialsManager))) {
       assertThat(tokenRefreshedSync).completes(tokenLifetime.multipliedBy(tokenRefreshCount + 1));
     }
+  }
+
+  @Test
+  @BrokerVersionAtLeast(RABBITMQ_3_13_0)
+  void shouldReceiveMetadataUpdateAfterTokenUpdateWithNarrowerScopes(TestInfo info)
+      throws Exception {
+    String vh = "oauth2_metadata_update";
+    addVhost(vh);
+    try {
+      long expiry = currentTimeMillis() + ofMinutes(60).toMillis();
+      AuthorisationTest.metadataUpdateAfterUpdateSecret(
+          info,
+          parameters ->
+              cf.get(parameters.virtualHost(vh).username("").password(token(expiry, vh, "*"))),
+          client ->
+              client.authenticate(
+                  new DefaultUsernamePasswordCredentialsProvider(
+                      "", token(expiry, vh, "passthrough-*"))));
+    } finally {
+      deleteVhost(vh);
+    }
+  }
+
+  private static String token(long expiry, String vhost, String resourcePattern) {
+    String resource = vhost + "/" + resourcePattern;
+    return JwtTestUtils.token(
+        expiry,
+        List.of(
+            "rabbitmq.configure:" + resource,
+            "rabbitmq.write:" + resource,
+            "rabbitmq.read:" + resource));
   }
 
   private HttpServer start(HttpHandler handler) {

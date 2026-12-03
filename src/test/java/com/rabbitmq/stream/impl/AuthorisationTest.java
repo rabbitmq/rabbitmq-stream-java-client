@@ -48,6 +48,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
@@ -332,136 +333,149 @@ public class AuthorisationTest {
   void shouldReceiveMetadataUpdateAfterUpdateSecret(TestInfo info) throws Exception {
     try {
       String newPassword = "new-password";
-      String prefix = "passthrough-";
-      String pubSub = TestUtils.streamName(info);
-      String authorizedPubSub = prefix + TestUtils.streamName(info);
-      String pub = TestUtils.streamName(info);
-      String authorizedPub = prefix + TestUtils.streamName(info);
-      String sub = TestUtils.streamName(info);
-      String authorizedSub = prefix + TestUtils.streamName(info);
       setPermissionsWithoutClosingConnections(USERNAME, VH, ".*");
-      Set<String> metadataUpdates = ConcurrentHashMap.newKeySet();
-      ConcurrentMap<Byte, Short> publishConfirms = new ConcurrentHashMap<>();
-      ConcurrentMap<Byte, Short> creditNotifications = new ConcurrentHashMap<>();
-      Set<Byte> receivedMessages = ConcurrentHashMap.newKeySet();
-      Client client =
-          cf.get(
-              parameters()
-                  .virtualHost(VH)
-                  .username(USERNAME)
-                  .password(USERNAME)
-                  .publishConfirmListener(
-                      (publisherId, publishingId) ->
-                          publishConfirms.put(publisherId, RESPONSE_CODE_OK))
-                  .publishErrorListener(
-                      (publisherId, publishingId, errorCode) ->
-                          publishConfirms.put(publisherId, errorCode))
-                  .creditNotification(
-                      (subscriptionId, responseCode) ->
-                          creditNotifications.put(subscriptionId, responseCode))
-                  .messageListener(
-                      (subscriptionId,
-                          offset,
-                          chunkTimestamp,
-                          committedChunkId,
-                          chunkContext,
-                          message) -> receivedMessages.add(subscriptionId))
-                  .metadataListener((stream, code) -> metadataUpdates.add(stream)));
-      assertThat(client.create(pubSub)).is(ok());
-      assertThat(client.create(authorizedPubSub)).is(ok());
-      assertThat(client.create(pub)).is(ok());
-      assertThat(client.create(authorizedPub)).is(ok());
-      assertThat(client.create(sub)).is(ok());
-      assertThat(client.create(authorizedSub)).is(ok());
-
-      Map<String, Byte> publishers = new HashMap<>();
-      publishers.put(pubSub, b(0));
-      publishers.put(authorizedPubSub, b(1));
-      publishers.put(pub, b(2));
-      publishers.put(authorizedPub, b(3));
-      publishers.forEach((s, id) -> assertThat(client.declarePublisher(id, null, s)).is(ok()));
-      Map<String, Byte> subscriptions = new HashMap<>();
-      subscriptions.put(pubSub, b(0));
-      subscriptions.put(authorizedPubSub, b(1));
-      subscriptions.put(sub, b(2));
-      subscriptions.put(authorizedSub, b(3));
-      subscriptions.forEach((s, id) -> assertThat(client.subscribe(id, s, first(), 1)).is(ok()));
-
-      Function<String, Byte> toPub = publishers::get;
-      Function<String, Byte> toSub = subscriptions::get;
-
-      // change password and permissions and re-authenticate
-      changePassword(USERNAME, newPassword);
-      // the broker would close the connection if permissions were changed with set_permissions
-      setPermissionsWithoutClosingConnections(USERNAME, VH, "^passthrough.*$");
-      client.authenticate(credentialsProvider(USERNAME, newPassword));
-
-      waitAtMost(() -> metadataUpdates.containsAll(asList(pubSub, pub, sub)));
-
-      List<Message> message = Collections.singletonList(client.messageBuilder().build());
-
-      // publishers for unauthorized streams should be gone
-      asList(toPub.apply(pubSub), toPub.apply(pub))
-          .forEach(
-              wrap(
-                  pubId -> {
-                    assertThat(publishConfirms).doesNotContainKey(pubId);
-                    client.publish(pubId, message);
-                    waitAtMost(() -> publishConfirms.containsKey(pubId));
-                    assertThat(publishConfirms)
-                        .containsEntry(pubId, RESPONSE_CODE_PUBLISHER_DOES_NOT_EXIST);
-                  }));
-
-      // subscriptions for unauthorized streams should be gone
-      asList(toSub.apply(pubSub), toSub.apply(sub))
-          .forEach(
-              wrap(
-                  subId -> {
-                    assertThat(creditNotifications).doesNotContainKey(subId);
-                    client.credit(subId, 1);
-                    waitAtMost(() -> creditNotifications.containsKey(subId));
-                    assertThat(creditNotifications)
-                        .containsEntry(subId, RESPONSE_CODE_SUBSCRIPTION_ID_DOES_NOT_EXIST);
-                  }));
-
-      // subscriptions for authorized streams still work
-      asList(toSub.apply(authorizedPubSub), toSub.apply(authorizedSub))
-          .forEach(subId -> client.credit(subId, 1));
-
-      assertThat(receivedMessages).isEmpty();
-      // publishers for authorized streams should still work
-      asList(toPub.apply(authorizedPubSub), toPub.apply(authorizedPub))
-          .forEach(
-              wrap(
-                  pubId -> {
-                    client.publish(pubId, message);
-                    waitAtMost(() -> publishConfirms.containsKey(pubId));
-                    assertThat(publishConfirms).containsEntry(pubId, RESPONSE_CODE_OK);
-                  }));
-
-      waitAtMost(() -> receivedMessages.contains(b(1)));
-
-      // send message to authorized subscription stream
-      assertThat(client.declarePublisher(b(5), null, authorizedSub)).is(ok());
-      client.publish(b(5), message);
-      waitAtMost(() -> receivedMessages.contains(toSub.apply(authorizedSub)));
-
-      // last checks to make sure nothing unexpected arrived late
-      assertThat(metadataUpdates).hasSize(3);
-      assertThat(creditNotifications).containsOnlyKeys(b(0), b(2));
-      assertThat(publishConfirms)
-          .hasSize(4 + 1)
-          .containsEntry(toPub.apply(pubSub), RESPONSE_CODE_PUBLISHER_DOES_NOT_EXIST)
-          .containsEntry(toPub.apply(authorizedPubSub), RESPONSE_CODE_OK)
-          .containsEntry(toPub.apply(pub), RESPONSE_CODE_PUBLISHER_DOES_NOT_EXIST)
-          .containsEntry(toPub.apply(authorizedPub), RESPONSE_CODE_OK);
-      assertThat(receivedMessages).hasSize(2);
-
-      client.close();
+      metadataUpdateAfterUpdateSecret(
+          info,
+          parameters -> cf.get(parameters.virtualHost(VH).username(USERNAME).password(PASSWORD)),
+          client -> {
+            // change password and permissions and re-authenticate
+            changePassword(USERNAME, newPassword);
+            // the broker would close the connection if permissions were changed with
+            // set_permissions
+            setPermissionsWithoutClosingConnections(USERNAME, VH, "^passthrough.*$");
+            client.authenticate(credentialsProvider(USERNAME, newPassword));
+          });
     } finally {
       changePassword(USERNAME, PASSWORD);
       setPermissionsWithoutClosingConnections(USERNAME, VH, "^stream.*$");
     }
+  }
+
+  // restrictToPassthroughStreams must re-authenticate the connection with access restricted to
+  // the streams starting with "passthrough-"
+  static void metadataUpdateAfterUpdateSecret(
+      TestInfo info,
+      Function<Client.ClientParameters, Client> clientFactory,
+      Consumer<Client> restrictToPassthroughStreams)
+      throws Exception {
+    String prefix = "passthrough-";
+    String pubSub = TestUtils.streamName(info);
+    String authorizedPubSub = prefix + TestUtils.streamName(info);
+    String pub = TestUtils.streamName(info);
+    String authorizedPub = prefix + TestUtils.streamName(info);
+    String sub = TestUtils.streamName(info);
+    String authorizedSub = prefix + TestUtils.streamName(info);
+    Set<String> metadataUpdates = ConcurrentHashMap.newKeySet();
+    ConcurrentMap<Byte, Short> publishConfirms = new ConcurrentHashMap<>();
+    ConcurrentMap<Byte, Short> creditNotifications = new ConcurrentHashMap<>();
+    Set<Byte> receivedMessages = ConcurrentHashMap.newKeySet();
+    Client client =
+        clientFactory.apply(
+            parameters()
+                .publishConfirmListener(
+                    (publisherId, publishingId) ->
+                        publishConfirms.put(publisherId, RESPONSE_CODE_OK))
+                .publishErrorListener(
+                    (publisherId, publishingId, errorCode) ->
+                        publishConfirms.put(publisherId, errorCode))
+                .creditNotification(
+                    (subscriptionId, responseCode) ->
+                        creditNotifications.put(subscriptionId, responseCode))
+                .messageListener(
+                    (subscriptionId,
+                        offset,
+                        chunkTimestamp,
+                        committedChunkId,
+                        chunkContext,
+                        message) -> receivedMessages.add(subscriptionId))
+                .metadataListener((stream, code) -> metadataUpdates.add(stream)));
+    assertThat(client.create(pubSub)).is(ok());
+    assertThat(client.create(authorizedPubSub)).is(ok());
+    assertThat(client.create(pub)).is(ok());
+    assertThat(client.create(authorizedPub)).is(ok());
+    assertThat(client.create(sub)).is(ok());
+    assertThat(client.create(authorizedSub)).is(ok());
+
+    Map<String, Byte> publishers = new HashMap<>();
+    publishers.put(pubSub, b(0));
+    publishers.put(authorizedPubSub, b(1));
+    publishers.put(pub, b(2));
+    publishers.put(authorizedPub, b(3));
+    publishers.forEach((s, id) -> assertThat(client.declarePublisher(id, null, s)).is(ok()));
+    Map<String, Byte> subscriptions = new HashMap<>();
+    subscriptions.put(pubSub, b(0));
+    subscriptions.put(authorizedPubSub, b(1));
+    subscriptions.put(sub, b(2));
+    subscriptions.put(authorizedSub, b(3));
+    subscriptions.forEach((s, id) -> assertThat(client.subscribe(id, s, first(), 1)).is(ok()));
+
+    Function<String, Byte> toPub = publishers::get;
+    Function<String, Byte> toSub = subscriptions::get;
+
+    restrictToPassthroughStreams.accept(client);
+
+    waitAtMost(() -> metadataUpdates.containsAll(asList(pubSub, pub, sub)));
+
+    List<Message> message = Collections.singletonList(client.messageBuilder().build());
+
+    // publishers for unauthorized streams should be gone
+    asList(toPub.apply(pubSub), toPub.apply(pub))
+        .forEach(
+            wrap(
+                pubId -> {
+                  assertThat(publishConfirms).doesNotContainKey(pubId);
+                  client.publish(pubId, message);
+                  waitAtMost(() -> publishConfirms.containsKey(pubId));
+                  assertThat(publishConfirms)
+                      .containsEntry(pubId, RESPONSE_CODE_PUBLISHER_DOES_NOT_EXIST);
+                }));
+
+    // subscriptions for unauthorized streams should be gone
+    asList(toSub.apply(pubSub), toSub.apply(sub))
+        .forEach(
+            wrap(
+                subId -> {
+                  assertThat(creditNotifications).doesNotContainKey(subId);
+                  client.credit(subId, 1);
+                  waitAtMost(() -> creditNotifications.containsKey(subId));
+                  assertThat(creditNotifications)
+                      .containsEntry(subId, RESPONSE_CODE_SUBSCRIPTION_ID_DOES_NOT_EXIST);
+                }));
+
+    // subscriptions for authorized streams still work
+    asList(toSub.apply(authorizedPubSub), toSub.apply(authorizedSub))
+        .forEach(subId -> client.credit(subId, 1));
+
+    assertThat(receivedMessages).isEmpty();
+    // publishers for authorized streams should still work
+    asList(toPub.apply(authorizedPubSub), toPub.apply(authorizedPub))
+        .forEach(
+            wrap(
+                pubId -> {
+                  client.publish(pubId, message);
+                  waitAtMost(() -> publishConfirms.containsKey(pubId));
+                  assertThat(publishConfirms).containsEntry(pubId, RESPONSE_CODE_OK);
+                }));
+
+    waitAtMost(() -> receivedMessages.contains(b(1)));
+
+    // send message to authorized subscription stream
+    assertThat(client.declarePublisher(b(5), null, authorizedSub)).is(ok());
+    client.publish(b(5), message);
+    waitAtMost(() -> receivedMessages.contains(toSub.apply(authorizedSub)));
+
+    // last checks to make sure nothing unexpected arrived late
+    assertThat(metadataUpdates).hasSize(3);
+    assertThat(creditNotifications).containsOnlyKeys(b(0), b(2));
+    assertThat(publishConfirms)
+        .hasSize(4 + 1)
+        .containsEntry(toPub.apply(pubSub), RESPONSE_CODE_PUBLISHER_DOES_NOT_EXIST)
+        .containsEntry(toPub.apply(authorizedPubSub), RESPONSE_CODE_OK)
+        .containsEntry(toPub.apply(pub), RESPONSE_CODE_PUBLISHER_DOES_NOT_EXIST)
+        .containsEntry(toPub.apply(authorizedPub), RESPONSE_CODE_OK);
+    assertThat(receivedMessages).hasSize(2);
+
+    client.close();
   }
 
   Client configurationClient() {

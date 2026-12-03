@@ -37,13 +37,18 @@ final class JwtTestUtils {
   private JwtTestUtils() {}
 
   static String token(long expirationTime) {
+    return token(
+        expirationTime,
+        List.of("rabbitmq.configure:*/*", "rabbitmq.write:*/*", "rabbitmq.read:*/*"));
+  }
+
+  static String token(long expirationTime, List<String> scopes) {
     try {
       JwtClaims claims = new JwtClaims();
       claims.setIssuer("unit_test");
       claims.setAudience(AUDIENCE);
       claims.setExpirationTime(NumericDate.fromMilliseconds(expirationTime));
-      claims.setStringListClaim(
-          "scope", List.of("rabbitmq.configure:*/*", "rabbitmq.write:*/*", "rabbitmq.read:*/*"));
+      claims.setStringListClaim("scope", scopes);
       claims.setStringClaim("random", RandomStringUtils.insecure().nextAscii(6));
 
       JsonWebSignature signature = new JsonWebSignature();
