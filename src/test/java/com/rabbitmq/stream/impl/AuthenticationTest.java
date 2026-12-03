@@ -16,7 +16,7 @@ package com.rabbitmq.stream.impl;
 
 import static com.rabbitmq.stream.Cli.addUser;
 import static com.rabbitmq.stream.Cli.changePassword;
-import static com.rabbitmq.stream.Cli.clearPermissions;
+import static com.rabbitmq.stream.Cli.clearPermissionsWithoutClosingConnections;
 import static com.rabbitmq.stream.Cli.deleteUser;
 import static com.rabbitmq.stream.Cli.setPermissions;
 import static com.rabbitmq.stream.impl.Assertions.assertThat;
@@ -232,7 +232,8 @@ public class AuthenticationTest {
                   .username(u)
                   .password(p)
                   .shutdownListener(shutdownContext -> closedSync.down()));
-      clearPermissions(u);
+      // the broker would close the connection if permissions were cleared with clear_permissions
+      clearPermissionsWithoutClosingConnections(u, "/");
       assertThatThrownBy(() -> client.authenticate(credentialsProvider(u, p)))
           .isInstanceOf(StreamException.class)
           .hasMessageContaining(

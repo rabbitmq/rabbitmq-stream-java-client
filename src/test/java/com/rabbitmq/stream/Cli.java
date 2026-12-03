@@ -280,8 +280,12 @@ public class Cli {
             username, vhost, permission, permission, permission));
   }
 
-  public static void clearPermissions(String username) {
-    rabbitmqctl(format("clear_permissions --vhost %s %s", "/", username));
+  // unlike clear_permissions, does not close the connections of the user in the virtual host
+  public static void clearPermissionsWithoutClosingConnections(String username, String vhost) {
+    rabbitmqctl(
+        format(
+            "eval 'rabbit_db_user:clear_user_permissions(<<\"%s\">>, <<\"%s\">>).'",
+            username, vhost));
   }
 
   public static void changePassword(String username, String newPassword) {
