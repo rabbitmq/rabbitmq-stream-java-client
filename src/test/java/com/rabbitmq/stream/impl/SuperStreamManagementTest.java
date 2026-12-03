@@ -28,6 +28,7 @@ import static com.rabbitmq.stream.impl.TestUtils.ResponseConditions.responseCode
 import static com.rabbitmq.stream.impl.TestUtils.streamName;
 import static com.rabbitmq.stream.impl.TestUtils.waitAtMost;
 import static java.util.Arrays.asList;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static java.util.stream.Collectors.toList;
 import static java.util.stream.IntStream.range;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -122,14 +124,20 @@ public class SuperStreamManagementTest {
 
   @Test
   @BrokerVersionAtLeast(RABBITMQ_3_13_0)
-  void authorisation() {
+  void authorisation() throws Exception {
     String user = "stream";
     // binding keys do not matter for authorisation
     bindingKeys = asList("1", "2", "3");
     try {
       addUser(user, user);
       setPermissions(user, asList("stream|partition.*$", "partition.*$", "stream.*$"));
-      Client c = cf.get(new Client.ClientParameters().username(user).password(user));
+      CountDownLatch closedLatch = new CountDownLatch(1);
+      Client c =
+          cf.get(
+              new Client.ClientParameters()
+                  .username(user)
+                  .password(user)
+                  .shutdownListener(ctx -> closedLatch.countDown()));
       Client.Response response = c.createSuperStream("not-allowed", partitions, bindingKeys, null);
       assertThat(response).is(ko()).is(responseCode(RESPONSE_CODE_ACCESS_REFUSED));
 
@@ -157,6 +165,10 @@ public class SuperStreamManagementTest {
       // producers use route, so its permissions are consistent with its usage (writing to the
       // streams)
       setPermissions(user, asList("stream|partition.*$", "stream|partition.*$", "stream.*$"));
+      // recent brokers close the connections of a user when their permissions change
+      closedLatch.await(5, SECONDS);
+      c.close();
+      c = cf.get(new Client.ClientParameters().username(user).password(user));
       for (int i = 0; i < bindingKeys.size(); i++) {
         String bk = bindingKeys.get(i);
         assertThat(c.route(bk, s)).hasSize(1).contains(partitions.get(i));

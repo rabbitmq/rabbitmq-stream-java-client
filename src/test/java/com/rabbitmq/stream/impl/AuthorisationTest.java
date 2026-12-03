@@ -1,4 +1,4 @@
-// Copyright (c) 2020-2025 Broadcom. All Rights Reserved.
+// Copyright (c) 2020-2026 Broadcom. All Rights Reserved.
 // The term "Broadcom" refers to Broadcom Inc. and/or its subsidiaries.
 //
 // This software, the RabbitMQ Stream Java client library, is dual-licensed under the
@@ -20,6 +20,7 @@ import static com.rabbitmq.stream.Cli.changePassword;
 import static com.rabbitmq.stream.Cli.deleteUser;
 import static com.rabbitmq.stream.Cli.deleteVhost;
 import static com.rabbitmq.stream.Cli.setPermissions;
+import static com.rabbitmq.stream.Cli.setPermissionsWithoutClosingConnections;
 import static com.rabbitmq.stream.Constants.RESPONSE_CODE_OK;
 import static com.rabbitmq.stream.Constants.RESPONSE_CODE_PUBLISHER_DOES_NOT_EXIST;
 import static com.rabbitmq.stream.Constants.RESPONSE_CODE_SUBSCRIPTION_ID_DOES_NOT_EXIST;
@@ -338,7 +339,7 @@ public class AuthorisationTest {
       String authorizedPub = prefix + TestUtils.streamName(info);
       String sub = TestUtils.streamName(info);
       String authorizedSub = prefix + TestUtils.streamName(info);
-      setPermissions(USERNAME, VH, ".*");
+      setPermissionsWithoutClosingConnections(USERNAME, VH, ".*");
       Set<String> metadataUpdates = ConcurrentHashMap.newKeySet();
       ConcurrentMap<Byte, Short> publishConfirms = new ConcurrentHashMap<>();
       ConcurrentMap<Byte, Short> creditNotifications = new ConcurrentHashMap<>();
@@ -391,7 +392,8 @@ public class AuthorisationTest {
 
       // change password and permissions and re-authenticate
       changePassword(USERNAME, newPassword);
-      setPermissions(USERNAME, VH, "^passthrough.*$");
+      // the broker would close the connection if permissions were changed with set_permissions
+      setPermissionsWithoutClosingConnections(USERNAME, VH, "^passthrough.*$");
       client.authenticate(credentialsProvider(USERNAME, newPassword));
 
       waitAtMost(() -> metadataUpdates.containsAll(asList(pubSub, pub, sub)));
@@ -458,7 +460,7 @@ public class AuthorisationTest {
       client.close();
     } finally {
       changePassword(USERNAME, PASSWORD);
-      setPermissions(USERNAME, VH, "^stream.*$");
+      setPermissionsWithoutClosingConnections(USERNAME, VH, "^stream.*$");
     }
   }
 
