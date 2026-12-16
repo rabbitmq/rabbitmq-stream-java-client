@@ -887,9 +887,10 @@ final class ConsumersCoordinator implements AutoCloseable {
       if (streamMetadata.getResponseCode() == Constants.RESPONSE_CODE_STREAM_DOES_NOT_EXIST) {
         throw new StreamDoesNotExistException(stream);
       } else {
-        throw new IllegalStateException(
+        throw new StreamException(
             "Could not get stream metadata, response code: "
-                + formatConstant(streamMetadata.getResponseCode()));
+                + formatConstant(streamMetadata.getResponseCode()),
+            streamMetadata.getResponseCode());
       }
     }
 

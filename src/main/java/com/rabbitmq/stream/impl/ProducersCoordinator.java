@@ -806,8 +806,9 @@ final class ProducersCoordinator implements AutoCloseable {
       if (streamMetadata.getResponseCode() == Constants.RESPONSE_CODE_STREAM_DOES_NOT_EXIST) {
         throw new StreamDoesNotExistException(stream);
       } else {
-        throw new IllegalStateException(
-            "Could not get stream metadata, response code: " + streamMetadata.getResponseCode());
+        throw new StreamException(
+            "Could not get stream metadata, response code: " + streamMetadata.getResponseCode(),
+            streamMetadata.getResponseCode());
       }
     }
 

@@ -32,11 +32,15 @@ import static com.rabbitmq.stream.impl.TestUtils.wrap;
 import static java.util.Arrays.asList;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.rabbitmq.stream.Constants;
+import com.rabbitmq.stream.Environment;
 import com.rabbitmq.stream.Message;
+import com.rabbitmq.stream.StreamException;
 import com.rabbitmq.stream.sasl.CredentialsProvider;
 import com.rabbitmq.stream.sasl.DefaultUsernamePasswordCredentialsProvider;
+import io.netty.channel.EventLoopGroup;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collections;
@@ -44,6 +48,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
@@ -65,6 +70,7 @@ public class AuthorisationTest {
   private static final String USERNAME = "stream";
   private static final String PASSWORD = "stream";
   TestUtils.ClientFactory cf;
+  EventLoopGroup eventLoopGroup;
 
   @BeforeAll
   static void init() throws Exception {
@@ -85,6 +91,34 @@ public class AuthorisationTest {
       return latch.await(10, SECONDS);
     } catch (InterruptedException e) {
       throw new RuntimeException(e);
+    }
+  }
+
+  @Test
+  void producerAndConsumerCreationShouldFailWithAccessRefusedCodeOnUnauthorisedStream() {
+    String stream = "not-authorized-" + UUID.randomUUID();
+    Client configurationClient = configurationClient();
+    assertThat(configurationClient.create(stream).isOk()).isTrue();
+    try (Environment env =
+        Environment.builder()
+            .virtualHost(VH)
+            .username(USERNAME)
+            .password(PASSWORD)
+            .netty()
+            .eventLoopGroup(eventLoopGroup)
+            .environmentBuilder()
+            .build()) {
+      assertThatThrownBy(() -> env.producerBuilder().stream(stream).build())
+          .isExactlyInstanceOf(StreamException.class)
+          .extracting(e -> ((StreamException) e).getCode())
+          .isEqualTo(Constants.RESPONSE_CODE_ACCESS_REFUSED);
+      assertThatThrownBy(
+              () -> env.consumerBuilder().stream(stream).messageHandler((ctx, msg) -> {}).build())
+          .isExactlyInstanceOf(StreamException.class)
+          .extracting(e -> ((StreamException) e).getCode())
+          .isEqualTo(Constants.RESPONSE_CODE_ACCESS_REFUSED);
+    } finally {
+      assertThat(configurationClient.delete(stream).isOk()).isTrue();
     }
   }
 
