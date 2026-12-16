@@ -200,6 +200,16 @@ public class ProducersCoordinatorTest {
   }
 
   @Test
+  void registerShouldThrowExceptionWithResponseCodeWhenMetadataAccessIsRefused() {
+    when(locator.metadata("stream"))
+        .thenReturn(metadata("stream", null, null, Constants.RESPONSE_CODE_ACCESS_REFUSED));
+    assertThatThrownBy(() -> coordinator.registerProducer(producer, null, "stream"))
+        .isExactlyInstanceOf(StreamException.class)
+        .extracting(e -> ((StreamException) e).getCode())
+        .isEqualTo(Constants.RESPONSE_CODE_ACCESS_REFUSED);
+  }
+
+  @Test
   void registerShouldThrowExceptionWhenNoLeader() {
     when(locator.metadata("stream")).thenReturn(metadata(null, replicas()));
     assertThatThrownBy(() -> coordinator.registerProducer(producer, null, "stream"))
@@ -443,6 +453,28 @@ public class ProducersCoordinatorTest {
     waitAtMost(() -> coordinator.clientCount() == 0);
     verify(producer, times(1)).assign(anyByte(), eq(client));
     verify(producer, never()).running();
+  }
+
+  @Test
+  void recoveryShouldRetryWhenMetadataAccessIsRefused() {
+    scheduledExecutorService = createScheduledExecutorService(2);
+    when(environment.scheduledExecutorService()).thenReturn(scheduledExecutorService);
+    when(environment.recoveryBackOffDelayPolicy()).thenReturn(BackOffDelayPolicy.fixed(ms(50)));
+    when(producer.isOpen()).thenReturn(true);
+    when(locator.metadata("stream"))
+        .thenReturn(metadata(leader(), replicas()))
+        .thenReturn(metadata("stream", null, null, Constants.RESPONSE_CODE_ACCESS_REFUSED))
+        .thenReturn(metadata(leader(), replicas()));
+    when(clientFactory.client(any())).thenReturn(client);
+
+    coordinator.registerProducer(producer, null, "stream");
+    shutdownListener.handle(
+        new Client.ShutdownContext(Client.ShutdownContext.ShutdownReason.UNKNOWN));
+
+    verify(client, timeout(5_000).times(2)).declarePublisher(anyByte(), isNull(), anyString());
+    verify(producer, timeout(5_000)).running();
+    verify(locator, times(3)).metadata("stream");
+    verify(producer, never()).closeAfterStreamDeletion(any(Short.class));
   }
 
   @Test

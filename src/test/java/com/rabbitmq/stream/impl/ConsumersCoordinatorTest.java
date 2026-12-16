@@ -505,7 +505,9 @@ public class ConsumersCoordinatorTest {
                     (offset, message) -> {},
                     Collections.emptyMap(),
                     flowStrategy()))
-        .isInstanceOf(IllegalStateException.class);
+        .isExactlyInstanceOf(StreamException.class)
+        .extracting(e -> ((StreamException) e).getCode())
+        .isEqualTo(Constants.RESPONSE_CODE_ACCESS_REFUSED);
   }
 
   @Test
@@ -2413,6 +2415,35 @@ public class ConsumersCoordinatorTest {
         .subscribe(anyByte(), anyString(), any(OffsetSpecification.class), anyInt(), anyMap());
     verify(client, timeout(TIMEOUT_MS).times(2))
         .subscribe(anyByte(), anyString(), any(OffsetSpecification.class), anyInt(), anyMap());
+  }
+
+  @Test
+  void recoveryShouldRetryWhenMetadataAccessIsRefused() throws Exception {
+    scheduledExecutorService = createScheduledExecutorService(2);
+    when(environment.scheduledExecutorService()).thenReturn(scheduledExecutorService);
+    when(environment.recoveryBackOffDelayPolicy()).thenReturn(BackOffDelayPolicy.fixed(ms(50)));
+    when(consumer.isOpen()).thenReturn(true);
+    when(locator.metadata("stream"))
+        .thenReturn(metadata("stream", null, replicas()))
+        .thenReturn(metadata("stream", null, null, Constants.RESPONSE_CODE_ACCESS_REFUSED))
+        .thenReturn(metadata("stream", null, replicas()));
+    when(clientFactory.client(any())).thenReturn(client);
+    when(client.subscribe(
+            subscriptionIdCaptor.capture(),
+            anyString(),
+            any(OffsetSpecification.class),
+            anyInt(),
+            anyMap()))
+        .thenReturn(responseOk());
+
+    subscribe("stream");
+    this.shutdownListener.handle(
+        new Client.ShutdownContext(Client.ShutdownContext.ShutdownReason.UNKNOWN));
+
+    verify(client, timeout(TIMEOUT_MS).times(2))
+        .subscribe(anyByte(), anyString(), any(OffsetSpecification.class), anyInt(), anyMap());
+    verify(locator, times(3)).metadata("stream");
+    verify(consumer, never()).closeAfterStreamDeletion();
   }
 
   @Test
