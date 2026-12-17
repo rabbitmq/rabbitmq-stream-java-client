@@ -2786,7 +2786,8 @@ public class ConsumersCoordinatorTest {
             anyString(),
             any(OffsetSpecification.class),
             anyInt(),
-            anyMap()))
+            anyMap(),
+            any(ConsumerFlowStrategy.CreditUnit.class)))
         .thenReturn(responseOk());
 
     subscribe("stream");
@@ -2794,7 +2795,13 @@ public class ConsumersCoordinatorTest {
         new Client.ShutdownContext(Client.ShutdownContext.ShutdownReason.UNKNOWN));
 
     verify(client, timeout(TIMEOUT_MS).times(2))
-        .subscribe(anyByte(), anyString(), any(OffsetSpecification.class), anyInt(), anyMap());
+        .subscribe(
+            anyByte(),
+            anyString(),
+            any(OffsetSpecification.class),
+            anyInt(),
+            anyMap(),
+            any(ConsumerFlowStrategy.CreditUnit.class));
     verify(locator, times(3)).metadata("stream");
     verify(consumer, never()).closeAfterStreamDeletion();
   }
