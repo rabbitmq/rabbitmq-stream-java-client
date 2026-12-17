@@ -157,7 +157,7 @@ public class RecoveryClusterTest {
     "true,true",
     "true,false",
   })
-  void clusterRestart(boolean useLoadBalancer, boolean forceLeader) throws InterruptedException {
+  void clusterRestart(boolean useLoadBalancer, boolean forceLeader) throws Exception {
     LOGGER.info(
         "Cluster restart test, use load balancer {}, force leader {}",
         useLoadBalancer,
@@ -291,12 +291,14 @@ public class RecoveryClusterTest {
       syncs = producers.stream().map(p -> p.waitForNewMessages(1000)).collect(toList());
       syncs.forEach(s -> assertThat(s).completes(ASSERTION_TIMEOUT));
 
-      streams.forEach(
-          s -> {
-            assertThat(environment.queryStreamStats(s).committedChunkId())
-                .as("Committed chunk ID did not increase")
-                .isGreaterThan(committedChunkIdPerStream.get(s));
-          });
+      // stream stats come from the member on the locator node, which can be a lagging replica
+      for (String s : streams) {
+        long previous = committedChunkIdPerStream.get(s);
+        waitAtMost(
+            ASSERTION_TIMEOUT,
+            () -> environment.queryStreamStats(s).committedChunkId() > previous,
+            () -> "Committed chunk ID did not increase for stream " + s);
+      }
 
     } finally {
       LOGGER.info("Environment information:");
