@@ -87,7 +87,7 @@
     <maven.jar.plugin.version>3.5.1</maven.jar.plugin.version>
     <build-helper-maven-plugin.version>3.4.0</build-helper-maven-plugin.version>
     <maven-site-plugin.version>3.22.0</maven-site-plugin.version>
-    <asciidoctor.maven.plugin.version>3.2.0</asciidoctor.maven.plugin.version>
+    <asciidoctor.maven.plugin.version>3.3.0</asciidoctor.maven.plugin.version>
     <asciidoctorj.version>3.1.0</asciidoctorj.version>
     <asciidoctorj.diagram.version>3.2.1</asciidoctorj.diagram.version>
     <asciidoctorj.diagram.ditaamini.version>1.0.3</asciidoctorj.diagram.ditaamini.version>
